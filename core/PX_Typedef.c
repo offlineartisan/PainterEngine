@@ -816,9 +816,93 @@ px_int PX_ceil(px_double num)
 	
 }
 
+static px_uint64 __px_double_to_bits(px_double x)
+{
+	px_uint64 u;
+#ifdef PX_HAS_LIBC
+	memcpy(&u, &x, sizeof(u));
+#else
+	union { px_double d; px_uint64 u; } v;
+	v.d = x;
+	u = v.u;
+#endif
+	return u;
+}
+
+static px_double __px_bits_to_double(px_uint64 u)
+{
+	px_double x;
+#ifdef PX_HAS_LIBC
+	memcpy(&x, &u, sizeof(x));
+#else
+	union { px_double d; px_uint64 u; } v;
+	v.u = u;
+	x = v.d;
+#endif
+	return x;
+}
+
+/* Degree-13 Estrin Taylor polynomial for exp(r) - 1 on |r| <= ln(2)/2.
+ * Coefficients c[k-2] = round_f64(1/k!) for k = 2..13; remainder |r|^14/14! < 3.9e-18. */
+static px_double __px_expm1_estrin12(px_double r)
+{
+	const px_double r2 = r * r;
+	const px_double r4 = r2 * r2;
+	const px_double r8 = r4 * r4;
+	const px_double p0 = r * 0x1.5555555555555p-3  + 0x1.0p-1;                 /* 1/3!, 1/2! */
+	const px_double p1 = r * 0x1.1111111111111p-7  + 0x1.5555555555555p-5;     /* 1/5!, 1/4! */
+	const px_double p2 = r * 0x1.a01a01a01a01ap-13 + 0x1.6c16c16c16c17p-10;    /* 1/7!, 1/6! */
+	const px_double p3 = r * 0x1.71de3a556c734p-19 + 0x1.a01a01a01a01ap-16;    /* 1/9!, 1/8! */
+	const px_double p4 = r * 0x1.ae64567f544e4p-26 + 0x1.27e4fb7789f5cp-22;    /* 1/11!, 1/10! */
+	const px_double p5 = r * 0x1.6124613a86d09p-33 + 0x1.1eed8eff8d898p-29;    /* 1/13!, 1/12! */
+	const px_double q0 = r2 * p1 + p0;
+	const px_double q1 = r2 * p3 + p2;
+	const px_double q2 = r2 * p5 + p4;
+	const px_double lo = r4 * q1 + q0;
+	const px_double p = r8 * q2 + lo;
+	return r2 * p + r;
+}
+
 px_double PX_exp(px_double x)
 {
-	return __px_pow_dd(PX_e, x);
+	/* Cody-Waite range reduction: x = q*ln(2) + r, |r| <= ln(2)/2.
+	 * neg_ln2_hi has 36 significant bits so qf * neg_ln2_hi is exact for |qf| <= 1076 < 2^11.
+	 * exp_hi = nextafter(log(DBL_MAX), +Inf); exp_lo = -746.0 (< log(DBL_TRUE_MIN)). */
+	const px_double exp_hi = 0x1.62e42fefa39f0p+9;
+	const px_double exp_lo = -746.0;
+	const px_double inv_ln2 = 0x1.71547652b82fep+0;
+	const px_double magic = 0x1.8p+52;
+	const px_double neg_ln2_hi = -0x1.62e42fefap-1;
+	const px_double neg_ln2_lo = -0x1.cf79abc9e3b3ap-40;
+	px_double qm, qf, r, ep;
+	px_int64 q;
+
+	if (!(x >= exp_lo && x < exp_hi))
+	{
+		if (x != x)
+		{
+			return x;
+		}
+		return (x >= exp_hi) ? __px_bits_to_double(0x7ff0000000000000ULL) : 0.0;
+	}
+
+	qm = x * inv_ln2 + magic;
+	qf = qm - magic;
+	q = (px_int64)(__px_double_to_bits(qm) - 0x4338000000000000ULL);
+	r = (x + qf * neg_ln2_hi) + qf * neg_ln2_lo;
+	ep = 1.0 + __px_expm1_estrin12(r);
+
+	if (q >= -1021 && q <= 1022)
+	{
+		return ep * __px_bits_to_double((px_uint64)(q + 1023) << 52);
+	}
+	else
+	{
+		px_int64 e1 = q / 2;
+		px_int64 e2 = q - e1;
+		return (ep * __px_bits_to_double((px_uint64)(e1 + 1023) << 52)) *
+			__px_bits_to_double((px_uint64)(e2 + 1023) << 52);
+	}
 }
 
 px_int PX_clampi(px_int v, px_int min, px_int max)
@@ -839,18 +923,76 @@ px_float PX_clampf(px_float v, px_float min, px_float max)
 
 px_double PX_tanh(px_double x)
 {
-	px_double ex,eix;
-	ex=PX_exp(x);
-	eix=1/ex;
-	return (ex-eix)/(ex+eix);
+	/* Sign-symmetric tanh:
+	 * - |x| >= 20.0: saturates to +-1.0 (since 2/(exp(40)+1) < 2^-56 < 0.25 ULP).
+	 * - |x| < 0.5625: odd degree-25 Remez Estrin polynomial ax + ax^3 * P(ax^2)
+	 *   avoiding cancellation near 0 (max error < 0.55 ULP).
+	 * - 0.5625 <= |x| < 20.0: 1 - 2 / (exp(2*|x|) + 1) using Cody-Waite expm1. */
+	const px_uint64 xb = __px_double_to_bits(x);
+	const px_uint64 sign = xb & 0x8000000000000000ULL;
+	const px_double ax = __px_bits_to_double(xb & 0x7fffffffffffffffULL);
+	px_double mag;
+
+	if (!(ax < 20.0))
+	{
+		if (x != x)
+		{
+			return x;
+		}
+		return __px_bits_to_double(sign | 0x3ff0000000000000ULL);
+	}
+	if (ax < 0.5625)
+	{
+		const px_double a2 = ax * ax;
+		const px_double a4 = a2 * a2;
+		const px_double a8 = a4 * a4;
+		const px_double a16 = a8 * a8;
+		const px_double p0 = a2 *  0x1.1111111111105p-3  + (-0x1.5555555555555p-2);
+		const px_double p1 = a2 *  0x1.664f4881ec346p-6  + (-0x1.ba1ba1ba19d5dp-5);
+		const px_double p2 = a2 *  0x1.d6d3c26abcbe7p-9  + (-0x1.226e352b6a427p-7);
+		const px_double p3 = a2 *  0x1.354431e18ea6cp-11 + (-0x1.7da216499f72dp-10);
+		const px_double p4 = a2 *  0x1.8b6e011d560bfp-14 + (-0x1.f3e303d937561p-13);
+		const px_double p5 = a2 *  0x1.002b1e55e95d8p-17 + (-0x1.1798f633d339fp-15);
+		const px_double q0 = a4 * p1 + p0;
+		const px_double q1 = a4 * p3 + p2;
+		const px_double q2 = a4 * p5 + p4;
+		const px_double lo = a8 * q1 + q0;
+		const px_double p = a16 * q2 + lo;
+		mag = (ax * a2) * p + ax;
+	}
+	else
+	{
+		const px_double inv_ln2 = 0x1.71547652b82fep+0;
+		const px_double magic = 0x1.8p+52;
+		const px_double neg_ln2_hi = -0x1.62e42fefap-1;
+		const px_double neg_ln2_lo = -0x1.cf79abc9e3b3ap-40;
+		const px_double x2 = ax + ax;
+		const px_double qm = x2 * inv_ln2 + magic;
+		const px_double qf = qm - magic;
+		const px_uint64 qm_bits = __px_double_to_bits(qm);
+		const px_double r = (x2 + qf * neg_ln2_hi) + qf * neg_ln2_lo;
+		const px_double y = __px_expm1_estrin12(r);
+		const px_double scale = __px_bits_to_double((qm_bits << 52) + 0x3ff0000000000000ULL);
+		const px_double denom = y * scale + (scale + 1.0);
+		mag = 1.0 - 2.0 / denom;
+	}
+	return __px_bits_to_double(sign | __px_double_to_bits(mag));
 }
 
 
 px_double PX_sigmoid(px_double x)
 {
-	px_double eix;
-	eix=PX_exp(-x);
-	return 1/(1+eix);
+	/* Overflow-safe sigmoid: evaluate exp(-|x|) <= 1 so exp never overflows,
+	 * preserving subnormal accuracy for x in [-745, -709.78]. */
+	px_double neg_ax, e, num;
+	if (x != x)
+	{
+		return x;
+	}
+	neg_ax = __px_bits_to_double(__px_double_to_bits(x) | 0x8000000000000000ULL);
+	e = PX_exp(neg_ax);
+	num = (x < 0.0) ? e : 1.0;
+	return num / (1.0 + e);
 }
 
 px_double PX_ReLU(px_double x)

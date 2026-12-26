@@ -1,0 +1,1 @@
+core/PX_Typedef.c: optimize PX_exp, PX_tanh, and PX_sigmoid with freestanding Cody-Waite/Estrin kernels

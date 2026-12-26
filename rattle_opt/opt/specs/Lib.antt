@@ -1,0 +1,6 @@
+-- Specifications for PainterEngine AVX2+FMA `f64x4` optimized batch kernels.
+-- Reuses `painterengine_base` / `math_f64` / `dsp_core` specs with zero duplication.
+
+pub from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64, zero64
+pub from Rattle.math_f64.specs use exp64_spec, f64_one, tanh64_spec
+pub from Rattle.painterengine_base.specs use sigmoid64_spec

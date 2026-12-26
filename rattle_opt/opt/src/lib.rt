@@ -1,0 +1,152 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms, 0 `dsp_core` duplicates)
+//! AVX2+FMA `f64x4` batch kernels for PainterEngine `PX_exp`, `PX_tanh`, `PX_sigmoid`.
+//!
+//! Directly reuses `@rattle_dsp_proofs//math_f64::{exp_f64_batch_floor, tanh_f64_batch_floor}`
+//! and proves 0-ULP scalar == SIMD equivalence for `px_exp_batch_opt`, `px_tanh_batch_opt`,
+//! and `px_sigmoid_batch_opt`.
+
+use core::simd::prelude::*;
+use dsp_core::{load_f64x4, store_f64x4};
+use math_f64::{exp_f64_batch_floor, tanh_f64_batch_floor};
+use painterengine_base::px_sigmoid_base;
+
+ghost { from RattleIeee.Float use neg, with_sign };
+ghost { from std.Bool use false };
+
+#[inline(always)]
+fn sigmoid_post_f64x4(x: f64x4, e: f64x4) -> f64x4
+    requires {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 e l ≡ specs.exp64_spec (neg (with_sign false (specs.lane_f64 x l)))
+    }
+    ensures {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result l ≡ specs.sigmoid64_spec (specs.lane_f64 x l)
+    }
+{
+    let one_v = f64x4::splat(1.0_f64);
+    let zero_v = f64x4::splat(0.0_f64);
+    let num = x.simd_lt(zero_v).select(e, one_v);
+    num / (one_v + e)
+}
+
+#[inline(always)]
+fn neg_abs_f64x4(x: f64x4) -> f64x4
+    ensures {
+        (l : ℕ) → l < 4 →
+            specs.lane_f64 result l ≡ neg (with_sign false (specs.lane_f64 x l))
+    }
+{
+    -x.abs()
+}
+
+/// 4-lane AVX2+FMA batch `exp(f64)`, proved 0-ULP bit-exact with `px_exp_batch_base`.
+pub fn px_exp_batch_opt(inp: &[f64], out: &mut [f64])
+    requires { length inp.now ≡ length out.old }
+    ensures len { length out.new ≡ length out.old }
+    ensures lanes {
+        (k : ℕ) → k < length inp.now →
+            specs.clane_f64 out.new k ≡ specs.exp64_spec (specs.lane_f64 inp.now k)
+    }
+{
+    exp_f64_batch_floor(inp, out);
+}
+
+/// 4-lane AVX2+FMA branchless batch `tanh(f64)`, proved 0-ULP bit-exact with `px_tanh_batch_base`.
+pub fn px_tanh_batch_opt(inp: &[f64], out: &mut [f64])
+    requires { length inp.now ≡ length out.old }
+    ensures len { length out.new ≡ length out.old }
+    ensures lanes {
+        (k : ℕ) → k < length inp.now →
+            specs.clane_f64 out.new k ≡ specs.tanh64_spec (specs.lane_f64 inp.now k)
+    }
+{
+    tanh_f64_batch_floor(inp, out);
+}
+
+/// 16-wide AVX2+FMA tiled batch `sigmoid(f64)`, proved 0-ULP bit-exact with `px_sigmoid_batch_base`.
+#[inline(always)]
+fn sigmoid_block16_at_f64(inp: &[f64], out: &mut [f64], idx: usize)
+    requires { length inp.now ≡ length out.old }
+    requires { idx + 16 ≤ length out.old }
+    ensures len { length out.new ≡ length out.old }
+    ensures inside {
+        (l : ℕ) → l < 16 →
+            specs.clane_f64 out.new (idx + l) ≡ specs.sigmoid64_spec (specs.lane_f64 inp.now (idx + l))
+    }
+    ensures before { (k : ℕ) → k < idx → specs.lane_f64 out.new k ≡ specs.lane_f64 out.old k }
+{
+    let x0 = load_f64x4(inp, idx);
+    let x1 = load_f64x4(inp, idx + 4);
+    let x2 = load_f64x4(inp, idx + 8);
+    let x3 = load_f64x4(inp, idx + 12);
+    let mut neg_abs: [f64; 16] = [0.0; 16];
+    let mut exps: [f64; 16] = [0.0; 16];
+    store_f64x4(&mut neg_abs, 0, neg_abs_f64x4(x0));
+    store_f64x4(&mut neg_abs, 4, neg_abs_f64x4(x1));
+    store_f64x4(&mut neg_abs, 8, neg_abs_f64x4(x2));
+    store_f64x4(&mut neg_abs, 12, neg_abs_f64x4(x3));
+    exp_f64_batch_floor(&neg_abs, &mut exps);
+    store_f64x4(out, idx, sigmoid_post_f64x4(x0, load_f64x4(&exps, 0)));
+    store_f64x4(out, idx + 4, sigmoid_post_f64x4(x1, load_f64x4(&exps, 4)));
+    store_f64x4(out, idx + 8, sigmoid_post_f64x4(x2, load_f64x4(&exps, 8)));
+    store_f64x4(out, idx + 12, sigmoid_post_f64x4(x3, load_f64x4(&exps, 12)));
+}
+
+pub fn px_sigmoid_batch_opt(inp: &[f64], out: &mut [f64])
+    requires { length inp.now ≡ length out.old }
+    ensures len { length out.new ≡ length out.old }
+    ensures lanes {
+        (k : ℕ) → k < length inp.now →
+            specs.clane_f64 out.new k ≡ specs.sigmoid64_spec (specs.lane_f64 inp.now k)
+    }
+{
+    let n = inp.len();
+    let mut i: usize = 0;
+    'vec16: while n - i >= 16 {
+        sigmoid_block16_at_f64(inp, out, i);
+        i += 16;
+    }
+    'tail: while i < n {
+        out[i] = px_sigmoid_base(inp[i]);
+        i += 1;
+    }
+}
+
+#[test]
+fn test_px_opt_matches_base()
+    panics_only_if { ⊤ }
+{
+    let inp: [f64; 20] = [
+        -1000.0, -710.0, -25.0, -5.0, -1.0, -0.5, -0.1, -1e-9, -0.0, 0.0,
+        1e-9, 0.1, 0.5, 1.0, 5.0, 25.0, 100.0, 700.0, 710.0, 1000.0,
+    ];
+    let mut exp_b: [f64; 20] = [0.0; 20];
+    let mut exp_o: [f64; 20] = [0.0; 20];
+    let mut tanh_b: [f64; 20] = [0.0; 20];
+    let mut tanh_o: [f64; 20] = [0.0; 20];
+    let mut sig_b: [f64; 20] = [0.0; 20];
+    let mut sig_o: [f64; 20] = [0.0; 20];
+
+    painterengine_base::px_exp_batch_base(&inp[..], &mut exp_b[..]);
+    px_exp_batch_opt(&inp[..], &mut exp_o[..]);
+    painterengine_base::px_tanh_batch_base(&inp[..], &mut tanh_b[..]);
+    px_tanh_batch_opt(&inp[..], &mut tanh_o[..]);
+    painterengine_base::px_sigmoid_batch_base(&inp[..], &mut sig_b[..]);
+    px_sigmoid_batch_opt(&inp[..], &mut sig_o[..]);
+
+    assert!(exp_b[0].to_bits() == exp_o[0].to_bits());
+    assert!(exp_b[9].to_bits() == exp_o[9].to_bits());
+    assert!(exp_b[17].to_bits() == exp_o[17].to_bits());
+    assert!(exp_b[19].to_bits() == exp_o[19].to_bits());
+    assert!(tanh_b[0].to_bits() == tanh_o[0].to_bits());
+    assert!(tanh_b[8].to_bits() == tanh_o[8].to_bits());
+    assert!(tanh_b[19].to_bits() == tanh_o[19].to_bits());
+    assert!(sig_b[0].to_bits() == sig_o[0].to_bits());
+    assert!(sig_b[1].to_bits() == sig_o[1].to_bits());
+    assert!(sig_b[9].to_bits() == sig_o[9].to_bits());
+    assert!(sig_b[19].to_bits() == sig_o[19].to_bits());
+}

@@ -1,0 +1,68 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge for PainterEngine verified scalar (`painterengine_base`) and
+//! AVX2+FMA `f64x4` batch (`painterengine_opt`) `exp`, `tanh`, and `sigmoid` kernels.
+
+#[unsafe(no_mangle)]
+pub extern "C" fn painterengine_rattle_exp_scalar_base(x: f64) -> f64 {
+    painterengine_base::px_exp_base(x)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn painterengine_rattle_tanh_scalar_base(x: f64) -> f64 {
+    painterengine_base::px_tanh_base(x)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn painterengine_rattle_sigmoid_scalar_base(x: f64) -> f64 {
+    painterengine_base::px_sigmoid_base(x)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn painterengine_rattle_exp_batch_base(inp: &[f64], out: &mut [f64])
+    requires { length inp.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    painterengine_base::px_exp_batch_base(inp, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn painterengine_rattle_tanh_batch_base(inp: &[f64], out: &mut [f64])
+    requires { length inp.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    painterengine_base::px_tanh_batch_base(inp, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn painterengine_rattle_sigmoid_batch_base(inp: &[f64], out: &mut [f64])
+    requires { length inp.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    painterengine_base::px_sigmoid_batch_base(inp, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn painterengine_rattle_exp_batch_opt(inp: &[f64], out: &mut [f64])
+    requires { length inp.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    painterengine_opt::px_exp_batch_opt(inp, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn painterengine_rattle_tanh_batch_opt(inp: &[f64], out: &mut [f64])
+    requires { length inp.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    painterengine_opt::px_tanh_batch_opt(inp, out);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn painterengine_rattle_sigmoid_batch_opt(inp: &[f64], out: &mut [f64])
+    requires { length inp.now ≡ length out.old }
+    ensures { length out.new ≡ length out.old }
+{
+    painterengine_opt::px_sigmoid_batch_opt(inp, out);
+}

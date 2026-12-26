@@ -1,0 +1,147 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Numbers.Simd use lanes, length-bools
+from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64, zero64
+from Rattle.dsp_core.specs.Lemmas.Canon use canon, canon_cond
+from Rattle.dsp_core.specs.Lemmas.SimdLanes use splat_lane_eq
+from Rattle.dsp_core.specs.Lemmas.SimdLanes64 use
+    elem_lane_f64, simd_add64_rc, simd_div64_cc, simd_lt64, simd_select64
+from Rattle.math_f64.specs use f64_one
+from Rattle.painterengine_opt.specs use sigmoid64_spec
+use Rattle.painterengine_opt.crate.needs
+from RattleIeee.Float use Float, canonical_nan, canonicalize
+from native.List use elements, get_or, get_or-set-ne, get_or-set_same, length, length-set, lengths, set
+from std.Bool use false
+from std.List use List
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, auto, canon, lanes, elements, lengths)
+
+pub sigmoid_post_f64x4-returns {𝓁} : needs.sigmoid_post_f64x4-returns-goal {𝓁}
+sigmoid_post_f64x4-returns known l lt =
+    let h1 = splat_lane_eq 4 f64_one known.splat-one_v.result l known.splat-one_v.ensures.value lt in
+    let h0 = splat_lane_eq 4 zero64 known.splat-zero_v.result l known.splat-zero_v.ensures.value lt in
+    let hlt = simd_lt64 known.args.x known.splat-zero_v.result known.simd_lt.result l
+        known.simd_lt.ensures.value omega omega in
+    let hsel = simd_select64 known.simd_lt.result known.args.e known.splat-one_v.result known.select-num.result l
+        known.select-num.ensures.value
+        (omega only (lt, ap length known.simd_lt.ensures.value, native.List.length-zip_with RattleIeee.Compare.lt known.args.x known.splat-zero_v.result, known.ranges.x-length, known.splat-zero_v.range-length))
+        omega omega in
+    let hnum : clane_f64 known.select-num.result l
+        ≡ std.Bool.cond (RattleIeee.Compare.lt (lane_f64 known.args.x l) zero64)
+            (clane_f64 known.args.e l) f64_one =
+        ap canonicalize hsel
+        ∙ canon_cond (get_or (Rattle.core.specs.Numbers.Simd.bools known.simd_lt.result) l false)
+            (lane_f64 known.args.e l) (lane_f64 known.splat-one_v.result l)
+        ∙ grind only (hlt, h0, h1, canon) in
+    let hadd = simd_add64_rc known.splat-one_v.result known.args.e known.add.result l
+        known.add.ensures.value omega omega in
+    let hdiv = simd_div64_cc known.select-num.result known.add.result known.div.result l
+        known.div.ensures.value omega omega in
+    let he = known.requires l lt in
+    grind_qf only (hdiv, hnum, hadd, h1, he)
+
+pe_block4_lanes :
+    (spec : ℕ → Float) (out1 out2 out3 out4 v0 v1 v2 v3 : List Float) (idx : ℕ)
+    → ((l : ℕ) → l < 4 → clane_f64 v0 l ≡ spec (idx + l))
+    → ((l : ℕ) → l < 4 → clane_f64 v1 l ≡ spec (idx + 4 + l))
+    → ((l : ℕ) → l < 4 → clane_f64 v2 l ≡ spec (idx + 8 + l))
+    → ((l : ℕ) → l < 4 → clane_f64 v3 l ≡ spec (idx + 12 + l))
+    → ((l : ℕ) → l < 4 → lane_f64 out1 (idx + l) ≡ lane_f64 v0 l)
+    → ((l : ℕ) → l < 4 → lane_f64 out2 (idx + 4 + l) ≡ lane_f64 v1 l)
+    → ((k : ℕ) → k < idx + 4 → lane_f64 out2 k ≡ lane_f64 out1 k)
+    → ((l : ℕ) → l < 4 → lane_f64 out3 (idx + 8 + l) ≡ lane_f64 v2 l)
+    → ((k : ℕ) → k < idx + 8 → lane_f64 out3 k ≡ lane_f64 out2 k)
+    → ((l : ℕ) → l < 4 → lane_f64 out4 (idx + 12 + l) ≡ lane_f64 v3 l)
+    → ((k : ℕ) → k < idx + 12 → lane_f64 out4 k ≡ lane_f64 out3 k)
+    → (l : ℕ) → l < 16 → clane_f64 out4 (idx + l) ≡ spec (idx + l)
+pe_block4_lanes spec out1 out2 out3 out4 _ _ _ _ idx hv0 hv1 hv2 hv3 hs0i hs1i hs1b hs2i hs2b hs3i hs3b l lt =
+    let c1 : (l < 4) ⊎ (4 ≤ l) = omega in
+    elim c1 [
+      | inl l4 ↦
+          let p = hs3b (idx + l) (omega only l4) ∙ hs2b (idx + l) (omega only l4)
+            ∙ hs1b (idx + l) (omega only l4) ∙ hs0i l l4 in
+          ap canonicalize p ∙ hv0 l l4
+      | inr ge4 ↦
+          let c2 : (l < 8) ⊎ (8 ≤ l) = omega in
+          elim c2 [
+            | inl l8 ↦
+                let j = l - 4 in
+                let hj : idx + 4 + j ≡ idx + l = omega only ge4 in
+                let p = hs3b (idx + l) (omega only l8) ∙ hs2b (idx + l) (omega only l8)
+                  ∙ ap (lane_f64 out2) (sym hj) ∙ hs1i j (omega only (ge4, l8)) in
+                ap canonicalize p ∙ hv1 j (omega only (ge4, l8)) ∙ ap spec hj
+            | inr ge8 ↦
+                let c3 : (l < 12) ⊎ (12 ≤ l) = omega in
+                elim c3 [
+                  | inl l12 ↦
+                      let j = l - 8 in
+                      let hj : idx + 8 + j ≡ idx + l = omega only ge8 in
+                      let p = hs3b (idx + l) (omega only l12)
+                        ∙ ap (lane_f64 out3) (sym hj) ∙ hs2i j (omega only (ge8, l12)) in
+                      ap canonicalize p ∙ hv2 j (omega only (ge8, l12)) ∙ ap spec hj
+                  | inr ge12 ↦
+                      let j = l - 12 in
+                      let hj : idx + 12 + j ≡ idx + l = omega only ge12 in
+                      let p = ap (lane_f64 out4) (sym hj) ∙ hs3i j (omega only (ge12, lt)) in
+                      ap canonicalize p ∙ hv3 j (omega only (ge12, lt)) ∙ ap spec hj
+                ]
+          ]
+    ]
+
+pub sigmoid_block16_at_f64-returns-clause-inside {𝓁} : needs.sigmoid_block16_at_f64-returns-clause-inside-goal {𝓁}
+sigmoid_block16_at_f64-returns-clause-inside known l lt =
+    ap (λ xs. clane_f64 xs (known.args.idx + l)) known.end-out
+    ∙ pe_block4_lanes (λ k. sigmoid64_spec (lane_f64 known.args.inp.now k))
+        known.borrow-store_f64x4-5.new known.borrow-store_f64x4-6.new
+        known.borrow-store_f64x4-7.new known.borrow-store_f64x4-8.new
+        known.sigmoid_post_f64x4.result known.sigmoid_post_f64x4-2.result
+        known.sigmoid_post_f64x4-3.result known.sigmoid_post_f64x4-4.result
+        known.args.idx
+        (λ j hj. known.sigmoid_post_f64x4.ensures.value j hj ∙ ap sigmoid64_spec (known.load_f64x4-x0.ensures.value j hj))
+        (λ j hj. known.sigmoid_post_f64x4-2.ensures.value j hj ∙ ap sigmoid64_spec (known.load_f64x4-x1.ensures.value j hj))
+        (λ j hj. known.sigmoid_post_f64x4-3.ensures.value j hj ∙ ap sigmoid64_spec (known.load_f64x4-x2.ensures.value j hj))
+        (λ j hj. known.sigmoid_post_f64x4-4.ensures.value j hj ∙ ap sigmoid64_spec (known.load_f64x4-x3.ensures.value j hj))
+        known.store_f64x4-5.ensures.inside known.store_f64x4-6.ensures.inside known.store_f64x4-6.ensures.before
+        known.store_f64x4-7.ensures.inside known.store_f64x4-7.ensures.before
+        known.store_f64x4-8.ensures.inside known.store_f64x4-8.ensures.before l lt
+
+pub px_sigmoid_batch_opt-vec16-preserved {𝓁} : needs.px_sigmoid_batch_opt-vec16-preserved-goal {𝓁}
+px_sigmoid_batch_opt-vec16-preserved known =
+    ( omega
+    , omega
+    , λ k lt.
+        let c : (k < known.vec16.i) ⊎ (known.vec16.i ≤ k) = omega in
+        elim c [
+          | inl lti ↦
+              ap canonicalize (known.sigmoid_block16_at_f64.ensures.before k lti)
+              ∙ known.vec16.invariant.2 k lti
+          | inr gei ↦
+              let l = k - known.vec16.i in
+              let hkl : known.vec16.i + l ≡ k = omega only gei in
+              ap (clane_f64 known.borrow-sigmoid_block16_at_f64.new) (sym hkl)
+              ∙ known.sigmoid_block16_at_f64.ensures.inside l (omega only (gei, lt, known.i.is))
+              ∙ ap (λ m. sigmoid64_spec (lane_f64 known.args.inp.now m)) hkl
+        ] )
+
+pub px_sigmoid_batch_opt-tail-preserved {𝓁} : needs.px_sigmoid_batch_opt-tail-preserved-goal {𝓁}
+px_sigmoid_batch_opt-tail-preserved known =
+    ( omega
+    , omega only (length-set known.tail.out known.tail.i known.px_sigmoid_base-out.result, known.tail.invariant.1)
+    , λ k lt.
+        let c : (k < known.tail.i) ⊎ (k ≡ known.tail.i) = omega only (lt, known.i.is) in
+        elim c [
+          | inl klt ↦
+              ap canonicalize
+                (get_or-set-ne known.tail.out known.tail.i k known.px_sigmoid_base-out.result canonical_nan (omega only klt))
+              ∙ known.tail.invariant.2 k klt
+          | inr keq ↦
+              let hset = ap (λ idx. canonicalize (get_or (set known.tail.out known.tail.i known.px_sigmoid_base-out.result) idx canonical_nan)) keq
+                ∙ ap canonicalize (get_or-set_same known.tail.out known.tail.i known.px_sigmoid_base-out.result canonical_nan omega) in
+              let hin = elem_lane_f64 known.args.inp.now known.tail.i k known.element-inp.value keq known.element-inp.is in
+              hset ∙ known.px_sigmoid_base-out.ensures.value ∙ ap sigmoid64_spec hin
+        ] )

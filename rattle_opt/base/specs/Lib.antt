@@ -1,0 +1,16 @@
+-- Specifications for PainterEngine `PX_exp`, `PX_tanh`, `PX_sigmoid` scalar baseline.
+-- Reuses `@rattle_dsp_proofs//math_f64` (`exp64_spec`, `tanh64_spec`) and
+-- `@rattle_dsp_proofs//dsp_core` (`clane_f64`, `lane_f64`, `zero64`) with zero duplication.
+
+pub from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64, zero64
+pub from Rattle.math_f64.specs use exp64_spec, f64_one, tanh64_spec
+from RattleIeee.Arithmetic use add, div
+from RattleIeee.Compare use lt
+from RattleIeee.Float use Float, binary64, neg, with_sign
+from std.Bool use cond, false
+
+abbrev pub sigmoid64_spec : Float → Float
+sigmoid64_spec x =
+    let e = exp64_spec (neg (with_sign false x)) in
+    let num = cond (lt x zero64) e f64_one in
+    div binary64 num (add binary64 f64_one e)

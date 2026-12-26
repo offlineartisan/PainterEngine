@@ -1,0 +1,17 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.painterengine_base.crate.given use px_sigmoid_batch_base-given
+from Rattle.painterengine_base.specs use clane_f64, lane_f64, sigmoid64_spec
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub px_sigmoid_batch_base {𝓁} : px_sigmoid_batch_base-given {𝓁, _}
+px_sigmoid_batch_base = record {
+  scal = λ now.
+      (now.i ≤ now.n)
+      × (length now.out.old ≡ length now.args.out.old)
+      × ((k : ℕ) → k < now.i → clane_f64 now.out.old k ≡ sigmoid64_spec (lane_f64 now.inp.now k));
+  scal-measure = λ now. now.n - now.i;
+}

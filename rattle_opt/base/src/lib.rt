@@ -1,0 +1,89 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved (`#![total]`, `proved = True`, 0 axioms, 0 `dsp_core` duplicates)
+//! scalar binary64 baseline kernels for PainterEngine `PX_exp`, `PX_tanh`, `PX_sigmoid`.
+//!
+//! Directly reuses `@rattle_dsp_proofs//math_f64::{exp_f64_scalar, exp_f64_batch_scalar,
+//! tanh_f64_scalar, tanh_f64_batch_scalar}` and `@rattle_dsp_proofs//dsp_core::{add64, div64, neg64}`.
+
+use dsp_core::{add64, div64, neg64};
+use math_f64::{exp_f64_batch_scalar, exp_f64_scalar, tanh_f64_batch_scalar, tanh_f64_scalar};
+
+ghost { from RattleIeee.Float use canonicalize };
+
+#[inline(always)]
+pub fn px_exp_base(x: f64) -> f64
+    ensures { canonicalize result ≡ specs.exp64_spec x }
+{
+    exp_f64_scalar(x)
+}
+
+#[inline(always)]
+pub fn px_tanh_base(x: f64) -> f64
+    ensures { canonicalize result ≡ specs.tanh64_spec x }
+{
+    tanh_f64_scalar(x)
+}
+
+/// Overflow-safe scalar `sigmoid(x)` = `1/(1 + exp(-x))` for `x >= 0`, `exp(x)/(1 + exp(x))` for `x < 0`.
+#[inline(always)]
+pub fn px_sigmoid_base(x: f64) -> f64
+    ensures { canonicalize result ≡ specs.sigmoid64_spec x }
+{
+    let neg_ax = neg64(x.abs());
+    let e = exp_f64_scalar(neg_ax);
+    let num = if x < 0.0_f64 { e } else { 1.0_f64 };
+    div64(num, add64(1.0_f64, e))
+}
+
+pub fn px_exp_batch_base(inp: &[f64], out: &mut [f64])
+    requires { length inp.now ≡ length out.old }
+    ensures len { length out.new ≡ length out.old }
+    ensures lanes {
+        (k : ℕ) → k < length inp.now →
+            specs.clane_f64 out.new k ≡ specs.exp64_spec (specs.lane_f64 inp.now k)
+    }
+{
+    exp_f64_batch_scalar(inp, out);
+}
+
+pub fn px_tanh_batch_base(inp: &[f64], out: &mut [f64])
+    requires { length inp.now ≡ length out.old }
+    ensures len { length out.new ≡ length out.old }
+    ensures lanes {
+        (k : ℕ) → k < length inp.now →
+            specs.clane_f64 out.new k ≡ specs.tanh64_spec (specs.lane_f64 inp.now k)
+    }
+{
+    tanh_f64_batch_scalar(inp, out);
+}
+
+pub fn px_sigmoid_batch_base(inp: &[f64], out: &mut [f64])
+    requires { length inp.now ≡ length out.old }
+    ensures len { length out.new ≡ length out.old }
+    ensures lanes {
+        (k : ℕ) → k < length inp.now →
+            specs.clane_f64 out.new k ≡ specs.sigmoid64_spec (specs.lane_f64 inp.now k)
+    }
+{
+    let n = inp.len();
+    let mut i: usize = 0;
+    'scal: while i < n {
+        out[i] = px_sigmoid_base(inp[i]);
+        i += 1;
+    }
+}
+
+#[test]
+fn test_px_base_identities()
+    panics_only_if { ⊤ }
+{
+    assert!(px_exp_base(0.0) == 1.0);
+    assert!(px_tanh_base(0.0) == 0.0);
+    assert!(px_tanh_base(1000.0) == 1.0);
+    assert!(px_tanh_base(-1000.0) == -1.0);
+    assert!(px_sigmoid_base(0.0) == 0.5);
+    assert!(px_sigmoid_base(1000.0) == 1.0);
+    assert!(px_sigmoid_base(-1000.0) == 0.0);
+}
